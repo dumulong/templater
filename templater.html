@@ -510,9 +510,19 @@ const templaterLSKey = "templaterLS";
 const temporaryTabName = "Temporary";
 const keyPattern = /^\[.*\]$/; // Keys enclosed in brackets []
 
-const linkRegExp = /^http.*/;
+const linkRegExp = /^http.*$/;
 
 let timeout = null;
+
+// Small DOM/template helpers keep the rendering code focused on data shape.
+const getTemplate = (id) => document.querySelector(`#${id}`).innerHTML;
+
+const getUniquePlaceholders = (text, pattern) => {
+  if (typeof text !== "string") return [];
+  return [...new Set(Array.from(text.matchAll(pattern), (match) => match[0]))];
+};
+
+const isObject = (value) => value !== null && typeof value === "object";
 
 const createUID = () => {
   return "x".repeat(24).replace(/[x]/g, function (c) {
@@ -523,23 +533,24 @@ const createUID = () => {
 };
 
 const displayItem = (key, value, uuid, context = {}, options = {}) => {
-    const itemTemplate = document.querySelector("#item-template").innerHTML;
-    const itemKeyTemplate = document.querySelector("#item-key-template").innerHTML;
-    const itemValueTemplate = document.querySelector("#item-value-template").innerHTML;
-    const itemLinkTemplate = document.querySelector("#item-link-template").innerHTML;
+    const itemTemplate = getTemplate("item-template");
+    const itemKeyTemplate = getTemplate("item-key-template");
+    const itemValueTemplate = getTemplate("item-value-template");
+    const itemLinkTemplate = getTemplate("item-link-template");
 
-    const curlyFreeValue = typeof value === "string" ? replaceCurly(value, context) : value;
-    const resolvedValue = replaceSquare(curlyFreeValue);
+    const curlyResolvedValue = typeof value === "string" ? replaceCurly(value, context) : value;
+    const resolvedValue = replaceSquare(curlyResolvedValue);
 
-    const item = {};
-    item.uuid = uuid;
-    item.value = curlyFreeValue;
-    item.itemKeyTemplate = "";
-    item.itemValueTemplate = "";
-    item.itemLinkTemplate = "";
-    item.copyButton = options.hideCopyButton
-      ? ""
-      : `<button class="copy-button" onclick="copyText(event, '${uuid}')">copy</button>`;
+    const item = {
+      uuid,
+      value: curlyResolvedValue,
+      itemKeyTemplate: "",
+      itemValueTemplate: "",
+      itemLinkTemplate: "",
+      copyButton: options.hideCopyButton
+        ? ""
+        : `<button class="copy-button" onclick="copyText(event, '${uuid}')">copy</button>`,
+    };
 
     if (key) {
         const classes = keyPattern.test(key) ? "word-replace" : "";
@@ -548,36 +559,46 @@ const displayItem = (key, value, uuid, context = {}, options = {}) => {
 
     const briefValue = getBriefValue(resolvedValue);
 
-    const classList = []
+    const classList = [];
     if (typeof briefValue === "string") {
-      if (briefValue.includes(BULLET)){
+      if (briefValue.includes(BULLET)) {
         classList.push("masked");
-      } else {
-        if (resolvedValue !== value) {
-          classList.push("popit");
-        }
+      } else if (resolvedValue !== value) {
+        classList.push("popit");
       }
     }
 
     const classes = classList.join(" ");
-    const islink = (typeof resolvedValue === "string") && linkRegExp.test(resolvedValue.replace(SECRET, ""));
-    if (islink) {
-      item.itemLinkTemplate = itemLinkTemplate.supplant({ uuid, briefValue, classes, copyButton: item.copyButton });
+    const isLink = typeof resolvedValue === "string" && linkRegExp.test(resolvedValue.replace(SECRET, ""));
+
+    if (isLink) {
+      item.itemLinkTemplate = itemLinkTemplate.supplant({
+        uuid,
+        briefValue,
+        classes,
+        copyButton: item.copyButton,
+      });
     } else {
-      item.itemValueTemplate = itemValueTemplate.supplant({ uuid, briefValue, classes, copyButton: item.copyButton });
+      item.itemValueTemplate = itemValueTemplate.supplant({
+        uuid,
+        briefValue,
+        classes,
+        copyButton: item.copyButton,
+      });
     }
+
     return itemTemplate.supplant(item);
 };
 
-const displayFolder = (key, children, uuid) => {  
-  const folderTemplate = document.querySelector("#folder-template").innerHTML;
-  return folderTemplate.supplant({key, children, uuid});
-}
+const displayFolder = (key, children, uuid) => {
+  const folderTemplate = getTemplate("folder-template");
+  return folderTemplate.supplant({ key, children, uuid });
+};
 
 const displayList = (childrenList) => {
-    const childrenListTemplate = document.querySelector("#children-list-template").innerHTML;
-    return childrenListTemplate.supplant({ children: childrenList.join("") });
-}
+  const childrenListTemplate = getTemplate("children-list-template");
+  return childrenListTemplate.supplant({ children: childrenList.join("") });
+};
 
 const getShortenValue = (value, maxLength = 60) => {
   return value.length < maxLength ? 
@@ -691,16 +712,7 @@ const toggleFolder = (event, uuid) => {
     event.preventDefault();
     event.stopPropagation();
 
-    const registeredObj = globalData.registry.get(uuid);
-    if (registeredObj) {
-      const context = globalData.registryContexts.get(uuid) ?? {};
-      const resolvedObj = resolveObjectReplacements(registeredObj, context);
-      const jsonText = JSON.stringify(resolvedObj, null, 2);
-      navigator.clipboard.writeText(jsonText);
-      showToast("Folder object copied!", "success");
-    } else {
-      showToast("No registered folder object found.", "failure");
-    }
+    copyRegisteredObject(uuid, "Folder object copied!");
   } else {
     folder.classList.toggle("hidden-folder");
   }
@@ -714,17 +726,21 @@ const clickLabel = (event, uuid) => {
   event.preventDefault();
   event.stopPropagation();
 
-  const registeredObj = globalData.registry.get(uuid);
-  if (!registeredObj) {
-    showToast("No registered object found for this label.", "failure");
-    return;
+  copyRegisteredObject(uuid, "Object copied!");
+};
+
+const copyRegisteredObject = async (uuid, successMessage) => {
+  const registeredObject = globalData.registry.get(uuid);
+  if (!registeredObject) {
+    showToast("No registered object found.", "failure");
+    return false;
   }
 
   const context = globalData.registryContexts.get(uuid) ?? {};
-  const resolvedObj = resolveObjectReplacements(registeredObj, context);
-  const jsonText = JSON.stringify(resolvedObj, null, 2);
-  navigator.clipboard.writeText(jsonText);
-  showToast("Object copied!", "success");
+  const resolvedObject = resolveObjectReplacements(registeredObject, context);
+  await navigator.clipboard.writeText(JSON.stringify(resolvedObject, null, 2));
+  showToast(successMessage, "success");
+  return true;
 };
 
 const resolveObjectReplacements = (value, context = {}) => {
@@ -755,42 +771,43 @@ const resolveObjectReplacements = (value, context = {}) => {
   return value;
 };
 
-const promptReplaceSquare = async (link) => {
-  const varRegExp = /\[[^\]]*\]/g; // We will replace the words in brackets []
-  const matchArray = Array.from(link.matchAll(varRegExp)).map(x => x[0]); // Only take the "matched" variable name
-  const matchSet = new Set(matchArray); // Make the variable name unique
+const promptReplaceSquare = async (text) => {
+  const placeholderPattern = /\[[^\]]*\]/g;
+  const placeholders = getUniquePlaceholders(text, placeholderPattern);
 
-  for (const variable of matchSet) {
-    const defaultVal = globalData.lsData[variable];
-    let replaceBy = await openDialog(variable, defaultVal === undefined ? "" : defaultVal);
-    if (replaceBy === null) {
-      return false; // Exit on "cancel"
-    }
-    link = link.replaceAll(variable, replaceBy);
-    globalData.lsData[variable] = replaceBy;
+  for (const variable of placeholders) {
+    const savedValue = globalData.lsData[variable];
+    const replacement = await openDialog(variable, savedValue ?? "");
+
+    if (replacement === null) return false;
+
+    text = text.replaceAll(variable, replacement);
+    globalData.lsData[variable] = replacement;
   }
 
-  if (matchSet.size > 0) {
+  if (placeholders.length > 0) {
     localStorage.setItem(templaterLSKey, JSON.stringify(globalData.lsData));
-    templaterData[temporaryTabName] = { ...templaterData[temporaryTabName], ...globalData.lsData };
+    templaterData[temporaryTabName] = {
+      ...templaterData[temporaryTabName],
+      ...globalData.lsData,
+    };
   }
-  return link;
+
+  return text;
 };
 
-const replaceSquare = (link) => {
-  if (typeof link !== "string") return link;
-  const placeholderRegExp = /\[[^\]]*\]/g; // We will replace the words in brackets []
-  const matchArray = Array.from(link.matchAll(placeholderRegExp)).map(x => x[0]); // Only take the "matched" variable name
-  const matchSet = new Set(matchArray); // Make the variable name unique
+const replaceSquare = (text) => {
+  if (typeof text !== "string") return text;
 
-  for (const variable of matchSet) {
-    const defaultVal = globalData.lsData[variable];
-    if (defaultVal) {
-      link = link.replaceAll(variable, defaultVal);
-    }
+  const placeholderPattern = /\[[^\]]*\]/g;
+  let result = text;
+
+  for (const variable of getUniquePlaceholders(result, placeholderPattern)) {
+    const savedValue = globalData.lsData[variable];
+    if (savedValue) result = result.replaceAll(variable, savedValue);
   }
 
-  return link;
+  return result;
 };
 
 const parseLsData = (loadDefaultLs = false) => {
@@ -991,12 +1008,14 @@ const openDialog = (message, defaultValue = "") => {
 
 const setLs = () => {
   const lsDataInput = document.querySelector("#lsData");
-  if (!validateJson(lsDataInput.value)) {
+  const parsed = parseJson(lsDataInput.value);
+
+  if (!parsed.ok) {
     showToast("Invalid JSON format. Please correct it before setting Local Storage.", "failure");
     return;
   }
-  const lsData = JSON.parse(lsDataInput.value);
-  localStorage.setItem(templaterLSKey, JSON.stringify(lsData));
+
+  localStorage.setItem(templaterLSKey, JSON.stringify(parsed.value));
   showToast("Local Storage set!", "success");
   resetView();
 };
@@ -1015,27 +1034,34 @@ const clearLs = () => {
 
 const copyLs = () => {
   const lsDataInput = document.querySelector("#lsData");
-  if (!validateJson(lsDataInput.value)) {
+  const parsed = parseJson(lsDataInput.value);
+
+  if (!parsed.ok) {
     showToast("Invalid JSON format. Please correct it before setting Local Storage.", "failure");
     return;
   }
+
   navigator.clipboard.writeText(lsDataInput.value);
   showToast("Local Storage copied!", "success");
 };
 
 const mergeLs = () => {
   const lsDataInput = document.querySelector("#lsData");
-  if (!validateJson(lsDataInput.value)) {
+  const inputData = parseJson(lsDataInput.value);
+
+  if (!inputData.ok) {
     showToast("Invalid JSON format. Please correct it before setting Local Storage.", "failure");
     return;
   }
-  const strLs = localStorage.getItem(templaterLSKey) || "{}";
-  const dataLs = JSON.parse(strLs);
-  const dataInput = JSON.parse(lsDataInput.value);
-  const mergedData = deepMerge(dataLs, dataInput);
+
+  const storedData = parseJson(localStorage.getItem(templaterLSKey) || "{}");
+  const mergedData = deepMerge(
+    storedData.ok ? storedData.value : {},
+    inputData.value,
+  );
+
   localStorage.setItem(templaterLSKey, JSON.stringify(mergedData));
-  const formattedJsonString = JSON.stringify(mergedData, null, 2);
-  lsDataInput.value = formattedJsonString;
+  lsDataInput.value = JSON.stringify(mergedData, null, 2);
   showToast("Local Storage merged!", "success");
   resetView();
 };
